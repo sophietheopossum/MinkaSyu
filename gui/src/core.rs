@@ -2,39 +2,35 @@
 //! both directions (MinkaLink's protocol). The QML window's Syu.qml did the
 //! same through Quickshell's Process.
 //!
-//! The child is a plain std::process::Child, not the toolkit's Process: that
-//! one SIGTERMs its child's whole process group when its owner goes away,
-//! and the core starts paru's terminal. (The core now puts the terminal in a
-//! group of its own as well.) When the window closes, the core reads EOF on
-//! its stdin and exits by itself.
+//! The child and the requests it has yet to answer are MinkaIPC's
+//! `child::Client`. MinkaSyu is its one user today, and MinkaLedger's
+//! window is to be the second. The client runs a plain
+//! std::process::Child, not the toolkit's Process: that one SIGTERMs its
+//! child's whole process group when its owner goes away, and the core
+//! starts paru's terminal. (The core now puts the terminal in a group of
+//! its own as well.) When the window closes, the core reads EOF on its
+//! stdin and exits by itself.
+//!
+//! What is MinkaSyu's own is here: which command the core is, the words its
+//! user reads when it cannot answer, and starting it again when it dies.
 
 use anti_webui::prelude::*;
-use serde_json::{Value, json};
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use minka_ipc::child::{self, Answer, News};
+use serde_json::Value;
+use std::cell::RefCell;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::Duration;
 
 pub type Reply = Result<Value, String>;
-type Callback = Box<dyn FnOnce(Reply)>;
 type BroadcastFn = Box<dyn Fn(&str, Value)>;
 type StatusFn = Box<dyn Fn(Result<(), String>)>;
 
-enum CoreMsg {
-    Line(u64, String),
-    Exited(u64),
-}
-
 struct Core {
-    stdin: RefCell<Option<ChildStdin>>,
-    child: RefCell<Option<Child>>,
-    /// Bumped per spawn: lines and exits of an older child are dropped.
-    generation: Cell<u64>,
-    next_id: Cell<u64>,
-    pending: RefCell<HashMap<u64, Callback>>,
-    sender: UiSender<CoreMsg>,
+    client: child::Client,
+    /// The command the core is, before its `serve`: [`core_command`], or
+    /// the stand-in of a test.
+    command: Box<dyn Fn() -> Command>,
     on_broadcast: BroadcastFn,
     on_status: StatusFn,
 }
@@ -70,14 +66,23 @@ pub fn start(
     on_broadcast: impl Fn(&str, Value) + 'static,
     on_status: impl Fn(Result<(), String>) + 'static,
 ) {
-    let sender = ui_channel(|msg: CoreMsg| handle(msg));
+    start_with(core_command, on_broadcast, on_status);
+}
+
+/// [`start`], with the command the core is given by the caller.
+fn start_with(
+    command: impl Fn() -> Command + 'static,
+    on_broadcast: impl Fn(&str, Value) + 'static,
+    on_status: impl Fn(Result<(), String>) + 'static,
+) {
+    let sender = ui_channel(|event: child::Event| handle(event));
     let core = Rc::new(Core {
-        stdin: RefCell::new(None),
-        child: RefCell::new(None),
-        generation: Cell::new(0),
-        next_id: Cell::new(1),
-        pending: RefCell::new(HashMap::new()),
-        sender,
+        // The core's stderr stays the window's own, so its notes land in
+        // the window's log.
+        client: child::Client::new("minka-syu-core", child::Stderr::Untouched, move |event| {
+            sender.send(event)
+        }),
+        command: Box::new(command),
         on_broadcast: Box::new(on_broadcast),
         on_status: Box::new(on_status),
     });
@@ -86,100 +91,32 @@ pub fn start(
 }
 
 fn spawn(core: &Rc<Core>) {
-    let generation = core.generation.get() + 1;
-    core.generation.set(generation);
-    let child = core_command()
-        .arg("serve")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn();
-    let mut child = match child {
-        Ok(c) => c,
-        Err(e) => {
-            (core.on_status)(Err(format!("cannot start minka-syu serve: {e}")));
-            return;
-        }
-    };
-    let stdout = child.stdout.take();
-    *core.stdin.borrow_mut() = child.stdin.take();
-    *core.child.borrow_mut() = Some(child);
-    if let Some(stdout) = stdout {
-        let sender = core.sender.clone();
-        let _ = std::thread::Builder::new()
-            .name("minka-syu-core".into())
-            .spawn(move || {
-                for line in BufReader::new(stdout).lines() {
-                    let Ok(line) = line else { break };
-                    if !line.trim().is_empty() {
-                        sender.send(CoreMsg::Line(generation, line));
-                    }
-                }
-                sender.send(CoreMsg::Exited(generation));
-            });
+    let mut command = (core.command)();
+    command.arg("serve").stderr(Stdio::inherit());
+    match core.client.start(command) {
+        Ok(()) => (core.on_status)(Ok(())),
+        Err(e) => (core.on_status)(Err(format!("cannot start minka-syu serve: {e}"))),
     }
-    (core.on_status)(Ok(()));
 }
 
-fn handle(msg: CoreMsg) {
+fn handle(event: child::Event) {
     let Some(core) = core() else { return };
-    match msg {
-        CoreMsg::Line(generation, line) => {
-            if generation != core.generation.get() {
-                return;
-            }
-            let Ok(v) = serde_json::from_str::<Value>(&line) else {
-                return; // malformed lines are ignored, as ShojiClient does
-            };
-            if let Some(event) = v.get("event").and_then(Value::as_str) {
-                let payload = v.get("payload").cloned().unwrap_or(Value::Null);
-                (core.on_broadcast)(event, payload);
-                return;
-            }
-            let Some(id) = v.get("id").and_then(Value::as_u64) else {
-                return;
-            };
-            // Taken out before the call: a callback may well send the next request.
-            let callback = core.pending.borrow_mut().remove(&id);
-            if let Some(callback) = callback {
-                let reply = match v.get("error") {
-                    Some(err) => Err(err
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                        .unwrap_or_else(|| err.to_string())),
-                    None => Ok(v.get("result").cloned().unwrap_or(Value::Null)),
-                };
-                callback(reply);
-            }
-        }
-        CoreMsg::Exited(generation) => {
-            if generation != core.generation.get() {
-                return;
-            }
-            core.stdin.borrow_mut().take();
-            if let Some(mut child) = core.child.borrow_mut().take() {
-                let _ = child.wait();
-            }
-            let orphans: Vec<Callback> = core
-                .pending
-                .borrow_mut()
-                .drain()
-                .map(|(_, cb)| cb)
-                .collect();
-            for cb in orphans {
-                cb(Err("update core exited".into()));
-            }
+    match core.client.handle(event) {
+        Some(News::Broadcast { event, payload }) => (core.on_broadcast)(&event, payload),
+        // The requests the core had not answered have been answered.
+        Some(News::Exited) => {
+            let generation = core.client.generation();
             (core.on_status)(Err("update core exited; restarting it".into()));
             // A crash-looping core is retried every few seconds, not spun on.
             set_timeout(Duration::from_secs(3), move || {
                 if let Some(core) = self::core()
-                    && core.generation.get() == generation
+                    && core.client.generation() == generation
                 {
                     spawn(&core);
                 }
             });
         }
+        Some(News::Stderr(_)) | None => {}
     }
 }
 
@@ -190,17 +127,166 @@ pub fn request(method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'stat
         on_reply(Err("update core not started".into()));
         return;
     };
-    let id = core.next_id.get();
-    core.next_id.set(id + 1);
-    let line = json!({ "id": id, "method": method, "params": params });
-    let written = core.stdin.borrow_mut().as_mut().is_some_and(|stdin| {
-        writeln!(stdin, "{line}")
-            .and_then(|_| stdin.flush())
-            .is_ok()
+    core.client.request(method, params, move |answer| {
+        on_reply(match answer {
+            Answer::Reply(Ok(result)) => Ok(result),
+            Answer::Reply(Err(err)) => Err(err
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| err.to_string())),
+            Answer::NotSent => Err("update core is not running".into()),
+            Answer::Exited => Err("update core exited".into()),
+        })
     });
-    if written {
-        core.pending.borrow_mut().insert(id, Box::new(on_reply));
-    } else {
-        on_reply(Err("update core is not running".into()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anti_webui::core::channel::{pump, set_thread_waker};
+    use serde_json::json;
+    use std::path::PathBuf;
+    use std::sync::{Arc, mpsc};
+
+    /// A core for the test: started with what the window starts its core
+    /// with, it says so. It answers `check`, refuses `remove` in two ways,
+    /// says nothing to `wait` and ends at `quit`.
+    const FAKE_CORE: &str = r#"
+printf '{"event":"started","payload":"%s"}\n' "$*"
+while IFS= read -r line; do
+    id=${line#*\"id\":}; id=${id%%,*}
+    method=${line#*\"method\":\"}; method=${method%%\"*}
+    case $method in
+        check) printf '{"id":%s,"result":{"updates":3}}\n' "$id" ;;
+        remove) printf '{"id":%s,"error":{"code":"refused","message":"nothing to remove"}}\n' "$id" ;;
+        remove_oddly) printf '{"id":%s,"error":["no","words"]}\n' "$id" ;;
+        quit) exit 0 ;;
+    esac
+done
+"#;
+
+    /// The script's directory, removed when the test is over.
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The window's side of the core, on a fake one: no window is opened,
+    /// and the channel to the UI thread is run by hand. The timer that
+    /// starts a dead core again is set here as well, but nothing runs a
+    /// timer in a test, so the restart itself is not seen.
+    #[test]
+    fn the_window_hears_a_fake_core_in_the_words_it_always_had() {
+        let scratch = Scratch(
+            std::env::temp_dir().join(format!("minka-syu-gui-test-{}-core", std::process::id())),
+        );
+        let _ = std::fs::remove_dir_all(&scratch.0);
+        std::fs::create_dir_all(&scratch.0).unwrap();
+        let script = scratch.0.join("core.sh");
+        std::fs::write(&script, FAKE_CORE).unwrap();
+
+        // Each send to the UI thread wakes this test, which then lets what
+        // was sent reach `handle`.
+        let (woke, wakes) = mpsc::channel();
+        set_thread_waker(Arc::new(move || {
+            let _ = woke.send(());
+        }));
+        let heard: Rc<RefCell<Vec<String>>> = Rc::default();
+        let hear = |who: &'static str| {
+            let heard = Rc::clone(&heard);
+            move |reply: Reply| heard.borrow_mut().push(format!("{who}: {reply:?}"))
+        };
+        let until = |count: usize| {
+            loop {
+                pump();
+                if heard.borrow().len() >= count {
+                    return;
+                }
+                let waited = wakes.recv_timeout(Duration::from_secs(20));
+                assert!(waited.is_ok(), "waited for {count} lines, heard {:?}", heard.borrow());
+            }
+        };
+
+        request("check", Value::Null, hear("early"));
+        assert_eq!(*heard.borrow(), [r#"early: Err("update core not started")"#]);
+
+        let (broadcasts, statuses) = (Rc::clone(&heard), Rc::clone(&heard));
+        start_with(
+            move || {
+                let mut sh = Command::new("/bin/sh");
+                sh.arg(&script);
+                sh
+            },
+            move |event, payload| broadcasts.borrow_mut().push(format!("{event}: {payload}")),
+            move |status| statuses.borrow_mut().push(format!("status: {status:?}")),
+        );
+        assert_eq!(heard.borrow()[1], "status: Ok(())", "told before `start` returns");
+        until(3);
+        assert_eq!(heard.borrow()[2], r#"started: "serve""#);
+
+        request("check", json!({ "refresh": true }), hear("check"));
+        request("remove", Value::Null, hear("remove"));
+        request("remove_oddly", Value::Null, hear("remove_oddly"));
+        until(6);
+        assert_eq!(
+            heard.borrow()[3..],
+            [
+                r#"check: Ok(Object {"updates": Number(3)})"#,
+                r#"remove: Err("nothing to remove")"#,
+                r#"remove_oddly: Err("[\"no\",\"words\"]")"#,
+            ]
+        );
+
+        // The core dies with two requests unanswered.
+        request("wait", Value::Null, hear("wait"));
+        request("quit", Value::Null, hear("quit"));
+        until(9);
+        assert_eq!(
+            heard.borrow()[6..],
+            [
+                r#"wait: Err("update core exited")"#,
+                r#"quit: Err("update core exited")"#,
+                r#"status: Err("update core exited; restarting it")"#,
+            ]
+        );
+
+        request("check", Value::Null, hear("late"));
+        assert_eq!(heard.borrow()[9], r#"late: Err("update core is not running")"#);
+        assert_eq!(heard.borrow().len(), 10);
+    }
+
+    /// A core that cannot be started: the window is told why, once, and
+    /// there is no child to ask. The restart is set where an exit is heard,
+    /// and a child that was never started has none to tell. The timer
+    /// itself cannot be seen from a test.
+    #[test]
+    fn a_core_that_cannot_be_started_is_said_so_once_and_takes_no_request() {
+        let heard: Rc<RefCell<Vec<String>>> = Rc::default();
+        let (broadcasts, statuses, late) =
+            (Rc::clone(&heard), Rc::clone(&heard), Rc::clone(&heard));
+        start_with(
+            || Command::new("/no/such/minka-syu"),
+            move |event, payload| broadcasts.borrow_mut().push(format!("{event}: {payload}")),
+            move |status| statuses.borrow_mut().push(format!("status: {status:?}")),
+        );
+        assert_eq!(heard.borrow().len(), 1, "told before `start` returns: {:?}", heard.borrow());
+        let said = heard.borrow()[0].clone();
+        assert!(said.starts_with(r#"status: Err("cannot start minka-syu serve: "#), "{said}");
+
+        request("check", Value::Null, move |reply| {
+            late.borrow_mut().push(format!("late: {reply:?}"))
+        });
+        assert_eq!(heard.borrow()[1], r#"late: Err("update core is not running")"#);
+
+        // Nothing else was said, and no child was started since.
+        let core = core().expect("the core is kept, though it has no child");
+        assert_eq!((heard.borrow().len(), core.client.generation()), (2, 1));
+        // The thread is left with no core, for a test that runs on it next:
+        // the other one begins by asking a core that was not started.
+        CORE.with(|c| c.borrow_mut().take());
     }
 }

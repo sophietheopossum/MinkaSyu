@@ -17,6 +17,9 @@ doctest = false
 minka-note = { path = "../../minka-note" }
 # One window per session ($XDG_RUNTIME_DIR/minka-syu-gui.lock), shared with the other apps.
 minka-instance = { path = "../../minka-instance" }
+# The client of the compositor's IPC socket, which every Minka app shares. Its `raise` brings
+# the window to the front when MinkaSyu is started again (src/raise.rs).
+minka-ipc = { package = "MinkaIPC", path = "../../MinkaIPC" }
 
 # The toolkit is MinkaDE's AntiWebUI submodule, a sibling of this repository, so every Minka
 # app builds the same revision and a toolkit fix reaches them all.

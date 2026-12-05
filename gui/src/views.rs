@@ -1864,7 +1864,7 @@ fn repo_option_row(app: App, o: RepoOption) -> Div {
         .cursor(CursorIcon::Pointer)
         .dyn_style(move |s| {
             if chosen_style() {
-                s.bg(color(SURFACE_RAISED)).border_color(color(PURPLE))
+                s.bg(color(SURFACE_RAISED)).border_color(color(RED))
             } else {
                 s.bg(color(SURFACE)).border_color(color(LINE))
             }

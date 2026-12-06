@@ -48,15 +48,7 @@ fn core() -> Option<Rc<Core>> {
 /// even after an upgrade replaced the file, so a restarted core always
 /// speaks the window's protocol.
 fn core_command() -> Command {
-    use std::os::unix::process::CommandExt;
-    match std::env::var_os("MINKA_SYU_BIN").filter(|v| !v.is_empty()) {
-        Some(p) => Command::new(p),
-        None => {
-            let mut core = Command::new("/proc/self/exe");
-            core.arg0("minka-syu");
-            core
-        }
-    }
+    child::program(std::env::var_os("MINKA_SYU_BIN"), "minka-syu")
 }
 
 /// Starts the core. Must run inside the window's root (the message channel

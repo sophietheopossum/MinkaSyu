@@ -137,18 +137,20 @@ pub fn request(method: &str, params: Value, on_reply: impl FnOnce(Reply) + 'stat
 mod tests {
     use super::*;
     use anti_webui::core::channel::{pump, set_thread_waker};
+    use minka_ipc::fake::{self, Scratch};
     use serde_json::json;
-    use std::path::PathBuf;
     use std::sync::{Arc, mpsc};
 
-    /// A core for the test: started with what the window starts its core
-    /// with, it says so. It answers `check`, refuses `remove` in two ways,
-    /// says nothing to `wait` and ends at `quit`.
+    /// A core for the test, a /bin/sh script after MinkaIPC's helpers
+    /// (`fake::SCRIPT_HELPERS`), with which it reads a request's id and
+    /// method: started with what the window starts its core with, it says
+    /// so. It answers `check`, refuses `remove` in two ways, says nothing to
+    /// `wait` and ends at `quit`.
     const FAKE_CORE: &str = r#"
 printf '{"event":"started","payload":"%s"}\n' "$*"
 while IFS= read -r line; do
-    id=${line#*\"id\":}; id=${id%%,*}
-    method=${line#*\"method\":\"}; method=${method%%\"*}
+    id=$(id_of "$line")
+    method=$(method_of "$line")
     case $method in
         check) printf '{"id":%s,"result":{"updates":3}}\n' "$id" ;;
         remove) printf '{"id":%s,"error":{"code":"refused","message":"nothing to remove"}}\n' "$id" ;;
@@ -158,28 +160,15 @@ while IFS= read -r line; do
 done
 "#;
 
-    /// The script's directory, removed when the test is over.
-    struct Scratch(PathBuf);
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     /// The window's side of the core, on a fake one: no window is opened,
     /// and the channel to the UI thread is run by hand. The timer that
     /// starts a dead core again is set here as well, but nothing runs a
     /// timer in a test, so the restart itself is not seen.
     #[test]
     fn the_window_hears_a_fake_core_in_the_words_it_always_had() {
-        let scratch = Scratch(
-            std::env::temp_dir().join(format!("minka-syu-gui-test-{}-core", std::process::id())),
-        );
-        let _ = std::fs::remove_dir_all(&scratch.0);
-        std::fs::create_dir_all(&scratch.0).unwrap();
-        let script = scratch.0.join("core.sh");
-        std::fs::write(&script, FAKE_CORE).unwrap();
+        // The script's directory, removed when the test is over.
+        let scratch = Scratch::new("minka-syu-gui-test", "core");
+        let script = fake::script(&scratch.0, "core.sh", FAKE_CORE);
 
         // Each send to the UI thread wakes this test, which then lets what
         // was sent reach `handle`.
@@ -208,11 +197,7 @@ done
 
         let (broadcasts, statuses) = (Rc::clone(&heard), Rc::clone(&heard));
         start_with(
-            move || {
-                let mut sh = Command::new("/bin/sh");
-                sh.arg(&script);
-                sh
-            },
+            move || fake::sh(&script),
             move |event, payload| broadcasts.borrow_mut().push(format!("{event}: {payload}")),
             move |status| statuses.borrow_mut().push(format!("status: {status:?}")),
         );

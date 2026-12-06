@@ -29,3 +29,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # MinkaDE's palette (generated from Proustite.qml), shared by every app.
 proustite = { path = "../../Proustite" }
+
+[dev-dependencies]
+# For tests only: MinkaIPC's helpers for tests (its src/fake.rs), which the other apps' tests
+# use too: a directory of a test's own and the script of a fake core.
+minka-ipc = { package = "MinkaIPC", path = "../../MinkaIPC", features = ["fake"] }

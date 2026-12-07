@@ -341,11 +341,11 @@ fn error_bar(app: App) -> impl IntoView {
                 .rounded(5.0_f32)
                 .bg(color(SURFACE))
                 .border(1.0_f32)
-                .border_color(color(RED_DIM))
+                .border_color(color(WARN_AMBER))
                 .child(div().flex_1().min_w(0.0_f32).child(ui_text(
                     move || app.error.get(),
                     FONT_SIZE - 1.0_f32,
-                    RED,
+                    WARN_AMBER,
                 )))
                 .child(text_button(
                     || "dismiss".into(),
@@ -383,8 +383,9 @@ const RUN_OUTPUT_MAX_H: f32 = 220.0_f32;
 const RUN_OUTPUT_OLDER_MAX_H: f32 = 96.0_f32;
 
 fn run_report_card(app: App, r: RunReport, output_max_h: f32) -> Div {
-    // Red for a failure; amber for a step that finished but printed errors.
-    let (tone, outline) = if r.ok { (WARN_AMBER, WARN_AMBER) } else { (RED, RED_DIM) };
+    // Amber for a failure and for a step that finished but printed errors, as every error is
+    // amber (her pick, 7/12/2026); the headline says which.
+    let (tone, outline) = (WARN_AMBER, WARN_AMBER);
     let mut card = outlined_card_in(outline)
         .w_full()
         .flex_none()
@@ -1533,7 +1534,9 @@ fn status_hex(status: &str) -> u32 {
         "update" => PURPLE,
         "update-by-hand" | "watch" => WARN_AMBER,
         "publish" => OK_GREEN,
-        "older" | "error" => RED,
+        "older" => RED,
+        // A source that cannot be checked: amber, as every error is (her pick, 7/12/2026).
+        "error" => WARN_AMBER,
         _ => TEXT_FAINT,
     }
 }
@@ -1985,7 +1988,7 @@ fn reason_section(app: App) -> Div {
                                 ui_text(
                                     move || format!("{} · its card is under this view", failed().unwrap_or_default()),
                                     FONT_SIZE - 2.0_f32,
-                                    RED,
+                                    WARN_AMBER,
                                 )
                             },
                         ))
@@ -2072,7 +2075,7 @@ fn needed_section(app: App) -> Div {
                 ui_text(
                     move || format!("{} · its card is under this view", failed().unwrap_or_default()),
                     FONT_SIZE - 2.0_f32,
-                    RED,
+                    WARN_AMBER,
                 )
             },
         ))

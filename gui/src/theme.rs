@@ -99,12 +99,10 @@ pub fn busy_strip(busy: impl Fn() -> bool + 'static) -> Div {
 /// The height of md3e's wavy progress bar.
 const BUSY_H: f32 = 10.0_f32;
 
-/// md3e's checkbox keeps a 48 px box for touch, with its 20 px mark and its
-/// hover circle centred in it. A list row should stay as high as its text,
-/// so the whole 48 px box sits in a 26 px slot and hangs over it evenly:
-/// shrinking the box itself would leave the hover circle off-centre.
-const CHECK_TOUCH: f32 = 48.0_f32;
-const CHECK_SLOT: f32 = 26.0_f32;
+/// md3e's checkbox in its compact size, whatever the window's density: a
+/// 28 px square round its 20 px mark, with its hover circle as big and
+/// centred on the mark, so a list row stays as high as its text and
+/// nothing of the box is over the rows around it.
 pub fn check_box(
     checked: impl Fn() -> bool + 'static,
     enabled: impl Fn() -> bool + 'static,
@@ -118,22 +116,20 @@ pub fn check_box(
                 on_toggle();
             }
         }),
-        CheckboxStyle::new().disabled_when(move || !off()),
+        CheckboxStyle::new().compact().disabled_when(move || !off()),
     )
     .flex_none()
-    .m((CHECK_SLOT - CHECK_TOUCH) / 2.0_f32)
 }
 
 /// check_box for something that can be partly on (a group): md3e's
-/// tri-state box, in the same 26 px slot. A press on a mix or on off turns
-/// it on, on on turns it off: `set` gets which.
+/// tri-state box, as compact. A press on a mix or on off turns it on, on
+/// on turns it off: `set` gets which.
 pub fn tri_check_box(state: impl Fn() -> CheckState + 'static, set: impl Fn(bool) + 'static) -> Div {
     styled_tri_state_checkbox(
         Binding::new(state, move |next: CheckState| set(next == CheckState::On)),
-        CheckboxStyle::new(),
+        CheckboxStyle::new().compact(),
     )
     .flex_none()
-    .m((CHECK_SLOT - CHECK_TOUCH) / 2.0_f32)
 }
 
 /// md3e's outlined card, its outline in `hex`: something to read before it

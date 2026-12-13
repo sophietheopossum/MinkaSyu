@@ -929,22 +929,10 @@ impl App {
 /// Opens a link in the desktop's browser, detached (its own process
 /// group, reaped in the background).
 pub fn open_url(url: &str) {
-    use std::os::unix::process::CommandExt;
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return;
     }
-    if let Ok(mut child) = std::process::Command::new("xdg-open")
-        .arg(url)
-        .process_group(0)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-    }
+    let _ = minka_ipc::child::detach(std::process::Command::new("xdg-open").arg(url));
 }
 
 fn shot_dir() -> PathBuf {

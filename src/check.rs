@@ -1686,14 +1686,10 @@ pub fn aur_info(names: &[String]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-fn home_dir() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
-}
-
+/// MinkaSyu's state directory. With no home directory it is under the
+/// directory the check runs in, as it always was.
 pub fn state_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home_dir().join(".local/state"));
+    let base = minka_dirs::state_home().unwrap_or_else(|| PathBuf::from("./.local/state"));
     base.join("minka-syu")
 }
 
@@ -1703,7 +1699,7 @@ pub fn state_path() -> PathBuf {
 
 /// $XDG_CACHE_HOME, or ~/.cache: where MinkaSyu's cache is, and paru's.
 pub fn xdg_cache_home() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|| home_dir().join(".cache"))
+    minka_dirs::cache_home().unwrap_or_else(|| PathBuf::from("./.cache"))
 }
 
 pub fn cache_dir() -> PathBuf {

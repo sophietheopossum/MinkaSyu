@@ -935,14 +935,8 @@ pub fn open_url(url: &str) {
     let _ = minka_ipc::child::detach(std::process::Command::new("xdg-open").arg(url));
 }
 
-fn shot_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache")
-        });
-    base.join("minka-syu/screenshots")
+fn shot_dir() -> Option<PathBuf> {
+    Some(minka_dirs::cache_home()?.join("minka-syu/screenshots"))
 }
 
 /// The cached file for a screenshot URL, downloading it when missing.
@@ -959,7 +953,7 @@ fn download_shot(url: &str) -> Option<PathBuf> {
         .map(|e| e.to_ascii_lowercase())
         .filter(|e| matches!(e.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif"))
         .unwrap_or_else(|| "png".into());
-    let dir = shot_dir();
+    let dir = shot_dir()?;
     let path = dir.join(format!("{:016x}.{ext}", h.finish()));
     if path.is_file() {
         return Some(path);

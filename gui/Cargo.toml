@@ -15,6 +15,9 @@ doctest = false
 [dependencies]
 # MinkaDE's log line (minka-note/, at the top of the checkout): one write(2) each.
 minka-note = { path = "../../minka-note" }
+# Where the cache directory is, for screenshots (src/app.rs), and the state directory a picture
+# reads (src/lib.rs).
+minka-dirs = { path = "../../minka-dirs" }
 # One window per session ($XDG_RUNTIME_DIR/minka-syu-gui.lock), shared with the other apps.
 minka-instance = { path = "../../minka-instance" }
 # The client of the compositor's IPC socket, which every Minka app shares. Its `raise` brings

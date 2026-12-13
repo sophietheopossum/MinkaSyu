@@ -67,8 +67,7 @@ pub fn find_minkarepo() -> Option<PathBuf> {
             }
         }
     }
-    let home = std::env::var_os("HOME")?;
-    let p = PathBuf::from(home).join(".local/bin/minkarepo");
+    let p = minka_dirs::home()?.join(".local/bin/minkarepo");
     is_executable(&p).then_some(p)
 }
 

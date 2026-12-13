@@ -79,11 +79,7 @@ fn shot() -> Option<i32> {
         .iter()
         .position(|a| a == "--detail")
         .and_then(|i| Some((args.get(i + 1)?.clone(), std::path::PathBuf::from(args.get(i + 2)?))));
-    let dir = std::env::var_os("XDG_STATE_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".local/state")))
-        .unwrap_or_default()
-        .join("minka-syu");
+    let dir = minka_dirs::state_home().unwrap_or_default().join("minka-syu");
     let drawn = anti_webui::app::headless::render_png(file, 1100, height, 1.25, move || {
         theme::install();
         let app = app::App::new();

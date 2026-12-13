@@ -1766,11 +1766,8 @@ pub fn load_state() -> Option<State> {
 pub fn save_state(state: &State) -> Result<(), String> {
     let dir = state_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    let tmp = dir.join("state.json.tmp");
     let json = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, json).map_err(|e| format!("writing state: {e}"))?;
-    std::fs::rename(&tmp, state_path()).map_err(|e| format!("publishing state: {e}"))?;
-    Ok(())
+    minka_save::write(&state_path(), json).map_err(|e| format!("writing state: {e}"))
 }
 
 fn now_unix() -> i64 {

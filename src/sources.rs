@@ -145,11 +145,8 @@ fn save_cache(s: &Sources) {
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let tmp = dir.join("sources.json.tmp");
     if let Ok(json) = serde_json::to_string_pretty(s) {
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, cache_path());
-        }
+        let _ = minka_save::write(&cache_path(), json);
     }
 }
 

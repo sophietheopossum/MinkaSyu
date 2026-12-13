@@ -1123,18 +1123,6 @@ pub type SyncBuilds = HashMap<(String, String), SyncBuild>;
 /// runs with LC_ALL=C and TZ=UTC0 for one fixed form (parse_c_date).
 const SWITCH_FORMAT: &str = "%n|%r|%v|%b|%p";
 
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's
-/// days_from_civil).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-
 /// strftime's %c in the C locale, read as UTC ("Thu Aug 27 12:25:22
 /// 2026", the day space-padded): Unix seconds, or None for anything else.
 /// pacman prints the epoch ("Thu Jan  1 00:00:00 1970") for a build
@@ -1146,8 +1134,8 @@ pub fn parse_c_date(text: &str) -> Option<i64> {
     let [_weekday, month, day, time, year] = f.as_slice() else {
         return None;
     };
-    let month = MONTHS.iter().position(|m| m == month)? as i64 + 1;
-    let day: i64 = day.parse().ok()?;
+    let month = MONTHS.iter().position(|m| m == month)? as u32 + 1;
+    let day: u32 = day.parse().ok()?;
     let year: i64 = year.parse().ok()?;
     let hms: Vec<i64> = time.split(':').map(|v| v.parse().ok()).collect::<Option<_>>()?;
     let [h, m, s] = hms.as_slice() else {
@@ -1156,7 +1144,7 @@ pub fn parse_c_date(text: &str) -> Option<i64> {
     if !(1..=31).contains(&day) || !(0..24).contains(h) || !(0..60).contains(m) || !(0..=60).contains(s) {
         return None;
     }
-    Some(days_from_civil(year, month, day) * 86400 + h * 3600 + m * 60 + s)
+    Some(minka_time::days_from_civil(year, month, day) * 86400 + h * 3600 + m * 60 + s)
 }
 
 /// A sync build's date as pacman prints it (%b, or -Si's "Build Date"),

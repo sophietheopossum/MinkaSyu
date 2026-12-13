@@ -639,18 +639,10 @@ pub fn declared_pkgbase(text: &str) -> Option<String> {
 
 /// Unix seconds in her date form, "22/11/2026 10:19 UTC".
 pub fn utc_date(secs: i64) -> String {
-    // Howard Hinnant's civil_from_days, check.rs' days_from_civil reversed.
     let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
-    let z = days + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{day}/{month}/{year} {:02}:{:02} UTC", rem / 3600, rem % 3600 / 60)
+    let (year, month, day) = minka_time::civil_from_days(days);
+    let date = minka_time::dmy(day, month, year);
+    format!("{date} {:02}:{:02} UTC", rem / 3600, rem % 3600 / 60)
 }
 
 // -- which commit -------------------------------------------------------------

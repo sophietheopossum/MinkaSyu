@@ -5,11 +5,15 @@
 mod app;
 mod core;
 mod model;
-mod raise;
 mod theme;
 mod views;
 
 use anti_webui::prelude::*;
+
+/// The window's app id, which the compositor finds it by when a second
+/// launch (the bar's updates pill clicked again) is turned away and the
+/// window raises itself (`Instance::raise_on_launch`).
+const APP_ID: &str = "minka-syu";
 
 /// `--tab updates|browse|installed|sources` opens on that tab;
 /// `--detail <package>` also opens a package's detail view.
@@ -122,10 +126,10 @@ pub fn main() {
         // The running window raises itself on our probe.
         return;
     };
-    raise::on_turned_away(instance);
+    instance.raise_on_launch(minka_ipc::IpcClient::socket_path(), "minka-syu-gui", APP_ID);
     let result = App::new()
         .title("MinkaSyu")
-        .app_id(raise::APP_ID)
+        .app_id(APP_ID)
         .size(880, 700)
         .run(|| {
             theme::install();

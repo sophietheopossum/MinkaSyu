@@ -55,7 +55,7 @@ pub use run::RunResult;
 pub use sources::{SourceRow, Sources};
 
 use check::{load_state, maybe_notify, run_check};
-use std::io::{BufRead, Write};
+use minka_ipc::server::{self, Request};
 use std::process::Command;
 
 pub fn main() {
@@ -661,13 +661,7 @@ fn launch_step(argv: &[String], step: &str, dry_run: bool, report: Report) -> Re
         Report::Broadcast => {
             std::thread::spawn(move || {
                 let r = run::await_result(&mut child, &result, &step, &command, &run::Waiting::default());
-                let event = serde_json::json!({ "event": "run", "payload": r });
-                // One locked write per line: replies from other threads
-                // never land in the middle of it.
-                let mut out = std::io::stdout().lock();
-                let _ = writeln!(out, "{event}");
-                let _ = out.flush();
-                drop(out);
+                server::say(&server::event("run", serde_json::json!(r)));
                 let _ = child.wait();
             });
             Ok(())
@@ -1131,15 +1125,7 @@ fn dispatch(
     }
 }
 
-fn handle_line(state: &mut State, line: &str, out: &mut impl Write) {
-    let msg: serde_json::Value = match serde_json::from_str(line) {
-        Ok(v) => v,
-        Err(_) => return, // malformed lines are ignored, as ShojiClient does
-    };
-    let id = msg.get("id").cloned();
-    let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or("").to_string();
-    let params = msg.get("params").cloned().unwrap_or(serde_json::Value::Null);
-
+fn handle(state: &mut State, Request { id, method, params }: Request) {
     // Catch a panic so one bad request cannot end the session.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         dispatch(state, &method, &params)
@@ -1152,17 +1138,11 @@ fn handle_line(state: &mut State, line: &str, out: &mut impl Write) {
     // A completed check is broadcast too, so every view refreshes even
     // if the request came from somewhere else.
     if method == "check" && result.is_ok() {
-        let broadcast = serde_json::json!({ "event": "state", "payload": state });
-        let _ = writeln!(out, "{broadcast}");
+        server::say(&server::event("state", serde_json::json!(state)));
     }
-
-    let Some(id) = id else { return }; // no id => fire-and-forget
-    let reply = match result {
-        Ok(value) => serde_json::json!({ "id": id, "result": value }),
-        Err(e) => serde_json::json!({ "id": id, "error": { "code": e.code, "message": e.message } }),
-    };
-    let _ = writeln!(out, "{reply}");
-    let _ = out.flush();
+    if let Some(reply) = server::reply(id, result.map_err(|e| (e.code, e.message))) {
+        server::say(&reply);
+    }
 }
 
 /// Methods that only run minkarepo or fetch sources (network, seconds to
@@ -1174,32 +1154,13 @@ const THREADED: &[&str] = &["sources", "sources_track", "compare"];
 
 fn serve() {
     let mut state = state_or_empty();
-    let stdin = std::io::stdin();
-    let mut out = std::io::stdout();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
+    server::requests(|request| {
+        if THREADED.contains(&request.method.as_str()) {
+            std::thread::spawn(move || handle(&mut state_or_empty(), request));
+        } else {
+            handle(&mut state, request);
         }
-        let method = serde_json::from_str::<serde_json::Value>(line)
-            .ok()
-            .and_then(|m| m.get("method").and_then(|v| v.as_str()).map(str::to_string));
-        if method.as_deref().is_some_and(|m| THREADED.contains(&m)) {
-            // Stdout's write_fmt holds its lock for the whole reply line,
-            // so replies from threads never interleave mid-line.
-            let line = line.to_string();
-            std::thread::spawn(move || {
-                let mut scratch = state_or_empty();
-                let mut out = std::io::stdout();
-                handle_line(&mut scratch, &line, &mut out);
-                let _ = out.flush();
-            });
-            continue;
-        }
-        handle_line(&mut state, line, &mut out);
-        let _ = out.flush();
-    }
+    });
 }
 
 #[cfg(test)]

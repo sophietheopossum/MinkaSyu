@@ -19,6 +19,9 @@ minka-note = { path = "../minka-note" }
 minka-dirs = { path = "../minka-dirs" }
 # The state and the source cache, saved whole or not at all (src/check.rs, src/sources.rs).
 minka-save = { path = "../minka-save" }
+# The loop that answers requests on stdio, which MinkaLedger's core runs too (src/lib.rs,
+# `serve`): the other end of the client the window uses.
+minka-ipc = { package = "MinkaIPC", path = "../MinkaIPC" }
 # Build dates read from pacman and written in her date form (src/check.rs, src/compare.rs).
 minka-time = { path = "../minka-time" }
 serde = { version = "1", features = ["derive"] }

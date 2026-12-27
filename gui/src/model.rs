@@ -1,146 +1,14 @@
 //! What the window shows, and the rules for ticking it: a port of the
 //! QML window's logic (ui/shell.qml), kept free of the toolkit so it can be
 //! unit-tested. The core owns checking and the state file; everything here
-//! is a view over its answers plus selections that live in memory only.
+//! is a view over its answers, read as the types the core writes, plus
+//! selections that live in memory only.
 
-use serde::Deserialize;
+pub use minka_syu::{
+    AppstreamInfo, InstalledEntry, LocalPackage, OriginMember, RepoOption, RunResult, SearchResponse, SearchResult,
+    SourceRow, Sources, State, Transition, Untracked, Update,
+};
 use std::collections::{BTreeMap, BTreeSet};
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct Replaced {
-    pub name: String,
-    pub version: String,
-    pub installed_repo: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct Update {
-    pub name: String,
-    pub old_version: String,
-    pub new_version: String,
-    pub installed_repo: Option<String>,
-    pub candidate_repo: String,
-    /// same | changed | unknown_source
-    pub transition: String,
-    pub explicit_target: bool,
-    pub first_repo: Option<String>,
-    pub first_version: Option<String>,
-    /// On pacman's own upgrade: a newer build in a lower-ranked repository,
-    /// noted and not taken (an untick would --ignore pacman's upgrade too).
-    /// The detail view offers it; choosing it makes the row a target.
-    pub newer_repo: Option<String>,
-    pub newer_version: Option<String>,
-    /// What that build would replace: once it is chosen, the row's.
-    pub newer_replaces: Vec<Replaced>,
-    pub replaces: Vec<Replaced>,
-    pub held: bool,
-    /// "ignore" | "usage"
-    pub held_by: Option<String>,
-    pub superseded_by: Vec<String>,
-    pub new_install: bool,
-    pub reinstalls: Vec<String>,
-    /// Same version, another repository's build: the installed build is in
-    /// no repository. Also an explicit target; unticked, it is only left
-    /// out, never passed to --ignore.
-    pub switch_build: bool,
-    /// Not empty only on the origin group's row: packages with no recorded
-    /// repository whose build a repository has, reinstalled from it as
-    /// repo/name targets. One row, one update, however many there are.
-    pub origin_group: Vec<OriginMember>,
-}
-
-impl Update {
-    pub fn is_origin_group(&self) -> bool {
-        !self.origin_group.is_empty()
-    }
-}
-
-/// One package of the origin group (the core's OriginMember).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct OriginMember {
-    pub name: String,
-    pub version: String,
-    /// The repository whose copy is the installed build: its target.
-    pub repo: String,
-    pub explicit: bool,
-}
-
-impl OriginMember {
-    pub fn target(&self) -> String {
-        format!("{}/{}", self.repo, self.name)
-    }
-}
-
-/// An installed package nothing tracks (the core's Untracked).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct Untracked {
-    pub name: String,
-    pub version: String,
-    pub explicit: bool,
-    pub required_by: Vec<String>,
-    pub optional_for: Vec<String>,
-    pub installed_repo: Option<String>,
-    /// "no_source" | "other_build"
-    pub kind: String,
-    pub repo_versions: Vec<String>,
-    pub aur_version: Option<String>,
-    pub hint: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct State {
-    pub checked_at: i64,
-    pub updates: Vec<Update>,
-    pub repo_change_count: usize,
-    pub untracked: Vec<Untracked>,
-    /// Why no package in no repository was checked against the AUR.
-    pub aur_unreachable: Option<String>,
-}
-
-/// What the local DB says of one package (the core's LocalPackage): the
-/// detail view's install reason.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct LocalPackage {
-    pub name: String,
-    pub installed: bool,
-    pub version: String,
-    pub explicit: bool,
-    pub required_by: Vec<String>,
-    /// What optionally depends on it: then `pacman -Qdt` skips it as a
-    /// dependency, and `-Qdtt` lists it.
-    pub optional_for: Vec<String>,
-    /// Every installed package that needs it, directly or through others
-    /// (what `pacman -Rc` would take with it): a package that another
-    /// installed one satisfies as well is not among them.
-    pub all_required_by: Vec<String>,
-    /// The explicitly installed packages in all_required_by.
-    pub needed_by_explicit: Vec<String>,
-    /// What satisfies the packages in required_by that do not need it,
-    /// and would stay: why they do not.
-    pub covered_by: Vec<String>,
-    /// The explicitly installed packages among required_by and
-    /// optional_for, which their lists mark.
-    pub explicit_dependents: Vec<String>,
-    /// The names it offers that other installed packages offer too.
-    pub shared_provides: Vec<SharedProvide>,
-}
-
-/// A name a package offers (its own, or a provide) and the other installed
-/// packages that offer it too (the core's alpm::SharedProvide). A soname
-/// comes with its version: the core compares those whole, so a lib32
-/// package and its 64-bit twin share nothing.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct SharedProvide {
-    pub name: String,
-    pub also: Vec<String>,
-}
 
 /// How many packages an ALSO PROVIDED BY row names before "Show all":
 /// ttf-font has a handful of providers, and the row stays one line.
@@ -327,88 +195,6 @@ pub fn remove_targets(p: &LocalPackage) -> Option<Vec<String>> {
     Some(std::iter::once(&p.name).chain(&p.all_required_by).cloned().collect())
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct SearchResult {
-    pub name: String,
-    pub repo: String,
-    pub version: String,
-    pub description: String,
-    pub installed_version: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct SearchResponse {
-    pub results: Vec<SearchResult>,
-    pub truncated: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct InstalledEntry {
-    pub name: String,
-    pub version: String,
-    pub description: String,
-    pub repo: String,
-    pub explicit: bool,
-    pub size_bytes: u64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct RepoOption {
-    pub repo: String,
-    pub name: String,
-    pub version: String,
-    pub architecture: String,
-    pub description: String,
-    pub target: String,
-    pub is_default: bool,
-    pub is_installed: bool,
-    pub is_newest: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct Appstream {
-    pub id: String,
-    pub name: String,
-    pub summary: String,
-    pub description: String,
-    pub homepage: String,
-    pub developer: String,
-    pub license: String,
-    pub categories: Vec<String>,
-    pub icon_url: String,
-    pub screenshots: Vec<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct SourceRow {
-    pub package: String,
-    pub kind: String,
-    pub auto: bool,
-    pub tracked: bool,
-    pub pkgbuild: String,
-    pub published: String,
-    pub upstream: String,
-    pub commit: String,
-    pub status: String,
-    pub note: String,
-    pub error: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct Sources {
-    pub available: bool,
-    pub minkarepo: String,
-    pub checked_at: i64,
-    pub rows: Vec<SourceRow>,
-}
-
 /// A manual repository choice for one pending update.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Override {
@@ -427,15 +213,6 @@ pub enum Context {
 
 // ---- updates --------------------------------------------------------------
 
-/// A package a replacement removes: its row is for information only.
-pub fn superseded(u: &Update) -> bool {
-    !u.superseded_by.is_empty()
-}
-
-/// Rows this run applies unless unticked: not held, not replaced.
-pub fn row_pending(u: &Update) -> bool {
-    !u.held && !superseded(u)
-}
 
 /// The ticked replacement that removes this row's package while the row
 /// stays in the run (a replacer in a chain). Unticking the row would put
@@ -445,7 +222,7 @@ pub fn locked_by(updates: &[Update], ignored: &BTreeSet<String>, u: &Update) -> 
         .iter()
         .find(|r| {
             r.name != u.name
-                && row_pending(r)
+                && r.pending()
                 && !ignored.contains(&r.name)
                 && (r.replaces.iter().any(|p| p.name == u.name) || r.reinstalls.contains(&u.name))
         })
@@ -521,11 +298,7 @@ pub fn effective_update(u: &Update, overrides: &BTreeMap<String, Override>) -> U
         copy.first_repo = Some(u.candidate_repo.clone());
         copy.first_version = Some(u.new_version.clone());
     }
-    copy.transition = match &u.installed_repo {
-        None => "unknown_source".into(),
-        Some(r) if *r == ov.repo => "same".into(),
-        Some(_) => "changed".into(),
-    };
+    copy.transition = Transition::between(u.installed_repo.as_deref(), &ov.repo);
     copy
 }
 
@@ -760,11 +533,11 @@ pub fn updates_view(updates: &[Update], sel: &UpdateSelection) -> UpdatesView {
         .iter()
         .map(|u| effective_update(u, &sel.overrides))
         .collect();
-    let pending = updates.iter().filter(|u| row_pending(u)).count();
+    let pending = updates.iter().filter(|u| u.pending()).count();
     let held = updates.iter().filter(|u| u.held).count();
     let repo_changes = effective
         .iter()
-        .filter(|u| row_pending(u) && u.transition == "changed")
+        .filter(|u| u.pending() && u.transition == Transition::Changed)
         .count();
     let unticked: Vec<&Update> = updates
         .iter()
@@ -774,7 +547,7 @@ pub fn updates_view(updates: &[Update], sel: &UpdateSelection) -> UpdatesView {
             } else {
                 sel.ignored.contains(&u.name)
             };
-            row_pending(u) && off && locked_by(updates, &sel.ignored, u).is_none()
+            u.pending() && off && locked_by(updates, &sel.ignored, u).is_none()
         })
         .collect();
     // An unticked switch or origin group is only left out of the targets:
@@ -787,13 +560,13 @@ pub fn updates_view(updates: &[Update], sel: &UpdateSelection) -> UpdatesView {
     let explicit_targets = effective
         .iter()
         .filter(|u| {
-            u.explicit_target && row_pending(u) && !u.is_origin_group() && !sel.ignored.contains(&u.name)
+            u.explicit_target && u.pending() && !u.is_origin_group() && !sel.ignored.contains(&u.name)
         })
         .map(|u| format!("{}/{}", u.candidate_repo, u.name))
         .collect();
     let origin_targets = updates
         .iter()
-        .filter(|u| u.is_origin_group() && row_pending(u) && group_ticked(u, sel))
+        .filter(|u| u.is_origin_group() && u.pending() && group_ticked(u, sel))
         .flat_map(|u| u.origin_group.iter())
         .filter(|m| !sel.left_out.contains(&m.name))
         .map(OriginMember::target)
@@ -843,7 +616,7 @@ pub fn upgrade_blocked_reason(
             )
         });
     }
-    if superseded(u) {
+    if !u.superseded_by.is_empty() {
         return Some(format!(
             "{} is replaced by {} in this run. Untick that to keep it; the next check shows its own update.",
             u.name,
@@ -900,7 +673,7 @@ pub fn badge_label(u: &Update, superseded: bool) -> Option<&'static str> {
         Some("replaced")
     } else if !u.replaces.is_empty() {
         Some("replaces")
-    } else if u.transition == "changed" {
+    } else if u.transition == Transition::Changed {
         Some("repo change")
     } else if u.switch_build {
         Some("switch")
@@ -911,28 +684,11 @@ pub fn badge_label(u: &Update, superseded: bool) -> Option<&'static str> {
     }
 }
 
-/// What a switch row does, in words (the core's Update::switch_note).
-pub fn switch_note(u: &Update) -> String {
-    if u.installed_repo.as_deref() == Some(u.candidate_repo.as_str()) {
-        format!("reinstall {}'s current build", u.candidate_repo)
-    } else {
-        format!("switch to {}'s build", u.candidate_repo)
-    }
-}
-
-/// The newer build a row notes and does not take (the core's
-/// Update::newer_note, less what it replaces: newer_replaces_note), while
-/// it is pacman's own upgrade: once another build is chosen for it, it
-/// says what that is newer than instead.
+/// The newer build a row notes and does not take (what it replaces is
+/// newer_replaces_note's), while it is pacman's own upgrade: once another
+/// build is chosen for it, it says what that is newer than instead.
 pub fn newer_note(u: &Update) -> Option<String> {
-    if u.explicit_target {
-        return None;
-    }
-    Some(format!(
-        "newer build in {}: {}",
-        u.newer_repo.as_ref()?,
-        u.newer_version.as_ref()?
-    ))
+    if u.explicit_target { None } else { u.newer_build() }
 }
 
 /// What the noted newer build would replace, on a line of its own that
@@ -940,11 +696,7 @@ pub fn newer_note(u: &Update) -> Option<String> {
 /// shows the note. Chosen, the build's replacements are the row's own.
 pub fn newer_replaces_note(u: &Update) -> Option<String> {
     newer_note(u)?;
-    if u.newer_replaces.is_empty() {
-        return None;
-    }
-    let replaced: Vec<String> = u.newer_replaces.iter().map(|r| format!("{} {}", r.name, r.version)).collect();
-    Some(format!("that build replaces {}", replaced.join(", ")))
+    Some(format!("that build replaces {}", u.newer_replaced()?))
 }
 
 /// The version text of an update row. A replacer that is not installed
@@ -1173,67 +925,37 @@ pub fn source_status_text(r: &SourceRow) -> String {
 
 // ---- how a step in the terminal ended -------------------------------------
 
-/// The core's {event:"run"}: how an upgrade, install or removal that ran in
-/// the terminal ended (minka-syu's RunResult). The terminal may have closed
-/// by the time anyone reads this, so this may be all that is left of its
-/// output.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct RunReport {
-    /// Which step: its result file's stem. Two can run at once.
-    pub id: String,
-    pub step: String,
-    pub command: Vec<String>,
-    pub ok: bool,
-    /// Turned down at a question, or Ctrl+C: not ok, but her own doing.
-    pub cancelled: bool,
-    pub exit_code: Option<i32>,
-    pub signal: Option<i32>,
-    pub headline: String,
-    pub excerpt: Vec<String>,
-    pub tail: Vec<String>,
-    pub log: String,
-}
-
-impl RunReport {
-    /// Worth showing: a failure, or any outcome whose output has error
-    /// lines (a pacman hook that failed does not fail the transaction). A
-    /// cancel is not (the core's needs_attention).
-    pub fn worth_showing(&self) -> bool {
-        (!self.ok && !self.cancelled) || !self.excerpt.is_empty()
-    }
-
-    /// The output the report keeps, as one block: the error lines, then
-    /// what came after the last of them.
-    pub fn output_text(&self) -> String {
-        let mut out = self.excerpt.join("\n");
-        if !self.tail.is_empty() {
-            if !out.is_empty() {
-                out += "\n\n── after that ──\n";
-            }
-            out += &self.tail.join("\n");
+/// The output a step's report keeps, as one block: the error lines, then
+/// what came after the last of them. The terminal may have closed by the
+/// time anyone reads this, so it may be all that is left of the output.
+pub fn output_text(r: &RunResult) -> String {
+    let mut out = r.excerpt.join("\n");
+    if !r.tail.is_empty() {
+        if !out.is_empty() {
+            out += "\n\n── after that ──\n";
         }
-        if out.is_empty() {
-            out = "(no output was recorded)".into();
-        }
-        out
+        out += &r.tail.join("\n");
     }
+    if out.is_empty() {
+        out = "(no output was recorded)".into();
+    }
+    out
 }
 
 /// Files a step's report among the cards: newest first, one per step. A
 /// report only ever replaces its own step's card, so one step ending
 /// cleanly never takes away another's failure.
-pub fn record_run(cards: &mut Vec<RunReport>, report: RunReport) {
+pub fn record_run(cards: &mut Vec<RunResult>, report: RunResult) {
     if !report.id.is_empty() {
         cards.retain(|c| c.id != report.id);
     }
-    if report.worth_showing() {
+    if report.needs_attention() {
         cards.insert(0, report);
     }
 }
 
 /// Takes away the card of one report.
-pub fn dismiss_run(cards: &mut Vec<RunReport>, report: &RunReport) {
+pub fn dismiss_run(cards: &mut Vec<RunResult>, report: &RunResult) {
     cards.retain(|c| c != report);
 }
 
@@ -1242,7 +964,7 @@ pub fn dismiss_run(cards: &mut Vec<RunReport>, report: &RunReport) {
 /// view names its package first and the Installed tab sorts its ticks: a
 /// new outcome tells the story, and a failure line in the detail view must
 /// not outlive a retry that worked.
-pub fn drop_step_cards(cards: &mut Vec<RunReport>, step: &str, packages: &[String]) {
+pub fn drop_step_cards(cards: &mut Vec<RunResult>, step: &str, packages: &[String]) {
     if packages.is_empty() {
         return;
     }
@@ -1261,7 +983,7 @@ pub fn command_packages(command: &[String]) -> &[String] {
 /// The headline of the failed `step` ("reason", "remove") naming `package`
 /// that a card still shows, if its newest card for that package is a
 /// failure (dismissing the card ends it here too).
-pub fn step_failure(cards: &[RunReport], step: &str, package: &str) -> Option<String> {
+pub fn step_failure(cards: &[RunResult], step: &str, package: &str) -> Option<String> {
     cards
         .iter()
         .find(|r| r.step == step && command_packages(&r.command).iter().any(|p| p == package))
@@ -1280,6 +1002,7 @@ pub fn end_removal(removing: &mut Vec<Vec<String>>, packages: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use minka_syu::Replaced;
 
     fn up(name: &str) -> Update {
         Update {
@@ -1288,7 +1011,7 @@ mod tests {
             new_version: "2-1".into(),
             installed_repo: Some("extra".into()),
             candidate_repo: "extra".into(),
-            transition: "same".into(),
+            transition: Transition::Same,
             ..Default::default()
         }
     }
@@ -1363,7 +1086,7 @@ mod tests {
         assert_eq!(e.candidate_repo, "minka");
         assert!(e.explicit_target);
         assert_eq!(e.first_repo.as_deref(), Some("extra"));
-        assert_eq!(e.transition, "changed");
+        assert_eq!(e.transition, Transition::Changed);
         let sel = UpdateSelection {
             overrides: ov,
             ..Default::default()
@@ -1458,7 +1181,7 @@ mod tests {
             new_version: "0.99.beta20-2".into(),
             installed_repo: from.map(String::from),
             candidate_repo: to.into(),
-            transition: if from.is_some() { "changed" } else { "unknown_source" }.into(),
+            transition: if from.is_some() { Transition::Changed } else { Transition::UnknownSource },
             explicit_target: true,
             switch_build: true,
             ..Default::default()
@@ -1520,12 +1243,12 @@ mod tests {
     fn switch_labels() {
         let u = switch("lib32-libcaca", Some("multilib"), "minka");
         assert_eq!(badge_label(&u, false), Some("repo change"));
-        assert_eq!(switch_note(&u), "switch to minka's build");
+        assert_eq!(u.switch_note(), "switch to minka's build");
         assert_eq!(version_text(&u), "0.99.beta20-2 → 0.99.beta20-2");
         let foreign = switch("python-pkg_resources", None, "cachyos");
         assert_eq!(badge_label(&foreign, false), Some("switch"));
         let same = switch("x", Some("minka"), "minka");
-        assert_eq!(switch_note(&same), "reinstall minka's current build");
+        assert_eq!(same.switch_note(), "reinstall minka's current build");
         // The core's state file carries it as switch_build.
         let parsed: Update = serde_json::from_value(serde_json::json!({
             "name": "lib32-libcaca", "switch_build": true, "explicit_target": true
@@ -1540,7 +1263,7 @@ mod tests {
             old_version: format!("{} packages", members.len()),
             new_version: "same builds".into(),
             candidate_repo: "extra".into(),
-            transition: "unknown_source".into(),
+            transition: Transition::UnknownSource,
             explicit_target: true,
             origin_group: members
                 .iter()
@@ -1634,7 +1357,7 @@ mod tests {
             new_version: "7.3.5-2".into(),
             installed_repo: Some("extra-x86-64-v4".into()),
             candidate_repo: "extra".into(),
-            transition: "changed".into(),
+            transition: Transition::Changed,
             explicit_target: true,
             first_repo: Some("extra-x86-64-v4".into()),
             first_version: Some("7.3.5-1.1".into()),
@@ -1714,7 +1437,7 @@ mod tests {
     fn from_lo(name: &str) -> Update {
         let mut u = up(name);
         u.installed_repo = Some("lo".into());
-        u.transition = "changed".into();
+        u.transition = Transition::Changed;
         u
     }
 
@@ -1869,7 +1592,7 @@ mod tests {
             new_version: "0.5.1-4".into(),
             installed_repo: Some(installed_repo.into()),
             candidate_repo: "extra".into(),
-            transition: "changed".into(),
+            transition: Transition::Changed,
             explicit_target: true,
             first_repo: Some("cachyos-extra-v4".into()),
             first_version: Some("0.5.1-3.1".into()),
@@ -1903,7 +1626,7 @@ mod tests {
             new_version: "1.0-2".into(),
             installed_repo: Some("extra-x86-64-v4".into()),
             candidate_repo: "extra".into(),
-            transition: "changed".into(),
+            transition: Transition::Changed,
             explicit_target: true,
             first_repo: Some("cachyos-extra-v4".into()),
             first_version: Some("1.0-1".into()),
@@ -1928,7 +1651,7 @@ mod tests {
             new_version: "620.73.04-1".into(),
             installed_repo: Some("cachyos-v4".into()),
             candidate_repo: "cachyos-v4".into(),
-            transition: "same".into(),
+            transition: Transition::Same,
             newer_repo: Some("extra-x86-64-v4".into()),
             newer_version: Some("620.73.04-1.1".into()),
             ..Default::default()
@@ -1999,7 +1722,7 @@ mod tests {
             new_version: "1.1-1".into(),
             installed_repo: Some("repoA".into()),
             candidate_repo: "repoA".into(),
-            transition: "same".into(),
+            transition: Transition::Same,
             newer_repo: Some("repoB".into()),
             newer_version: Some("2.0-1".into()),
             newer_replaces: vec![Replaced { name: "zm".into(), version: "1.0-1".into(), installed_repo: None }],
@@ -2104,7 +1827,7 @@ mod tests {
 
     #[test]
     fn a_failed_reason_change_is_told_until_its_card_goes() {
-        let report = |pkg: &str, ok: bool, id: &str| RunReport {
+        let report = |pkg: &str, ok: bool, id: &str| RunResult {
             id: id.into(),
             step: "reason".into(),
             command: ["sudo", "pacman", "-D", "--asexplicit", "--", pkg].iter().map(|a| a.to_string()).collect(),
@@ -2303,7 +2026,7 @@ mod tests {
         end_removal(&mut removing, &names(&["b"]));
         assert_eq!(removing.len(), 1, "a list that only overlaps is another removal");
         // A failed removal is told for every package it named.
-        let failed = RunReport {
+        let failed = RunResult {
             id: "r".into(),
             step: "remove".into(),
             command,
@@ -2316,11 +2039,11 @@ mod tests {
         assert_eq!(step_failure(&cards, "remove", "paru"), None);
         // A later removal of the same packages tells the story: one that
         // worked leaves no card, and no stale failure line.
-        let other_set = RunReport { id: "s".into(), command: names(&["paru", "-Rns", "--", "jdk21-openjdk"]), ..failed.clone() };
-        let reason = RunReport { id: "t".into(), step: "reason".into(), ..failed.clone() };
+        let other_set = RunResult { id: "s".into(), command: names(&["paru", "-Rns", "--", "jdk21-openjdk"]), ..failed.clone() };
+        let reason = RunResult { id: "t".into(), step: "reason".into(), ..failed.clone() };
         record_run(&mut cards, other_set);
         record_run(&mut cards, reason);
-        let ok = RunReport { id: "u".into(), ok: true, headline: String::new(), ..failed };
+        let ok = RunResult { id: "u".into(), ok: true, headline: String::new(), ..failed };
         drop_step_cards(&mut cards, &ok.step, command_packages(&ok.command));
         record_run(&mut cards, ok);
         assert_eq!(step_failure(&cards, "remove", "intellij-idea-oss"), None);
@@ -2330,7 +2053,7 @@ mod tests {
         // removal, so the detail view's failed one goes.
         record_run(
             &mut cards,
-            RunReport {
+            RunResult {
                 id: "v".into(),
                 step: "remove".into(),
                 command: names(&["paru", "-Rns", "--", "jdk21-openjdk", "intellij-idea-oss"]),
@@ -2435,43 +2158,43 @@ mod tests {
             "tail": [],
             "log": "/s/runs/install-1.log"
         });
-        let r: RunReport = serde_json::from_value(payload).unwrap();
-        assert!(r.worth_showing());
-        assert_eq!(r.output_text(), "error: target not found: foo");
+        let r: RunResult = serde_json::from_value(payload).unwrap();
+        assert!(r.needs_attention());
+        assert_eq!(output_text(&r), "error: target not found: foo");
 
         // A clean success needs no card; one with error lines does.
-        let clean = RunReport { ok: true, ..Default::default() };
-        assert!(!clean.worth_showing());
-        let hooks = RunReport {
+        let clean = RunResult { ok: true, ..Default::default() };
+        assert!(!clean.needs_attention());
+        let hooks = RunResult {
             ok: true,
             excerpt: vec!["error: command failed to execute correctly".into()],
             tail: vec!["(4/4) Arming ConditionNeedsUpdate...".into()],
             ..Default::default()
         };
-        assert!(hooks.worth_showing());
+        assert!(hooks.needs_attention());
         assert_eq!(
-            hooks.output_text(),
+            output_text(&hooks),
             "error: command failed to execute correctly\n\n── after that ──\n(4/4) Arming ConditionNeedsUpdate..."
         );
         // A cancel at a question is not.
-        let cancelled = RunReport { ok: false, cancelled: true, ..Default::default() };
-        assert!(!cancelled.worth_showing());
+        let cancelled = RunResult { ok: false, cancelled: true, ..Default::default() };
+        assert!(!cancelled.needs_attention());
         // A step that never reported still says something.
-        let lost = RunReport { ok: false, ..Default::default() };
-        assert!(lost.worth_showing());
-        assert_eq!(lost.output_text(), "(no output was recorded)");
+        let lost = RunResult { ok: false, ..Default::default() };
+        assert!(lost.needs_attention());
+        assert_eq!(output_text(&lost), "(no output was recorded)");
     }
 
     #[test]
     fn a_step_s_report_leaves_other_steps_cards_alone() {
-        let failed = RunReport {
+        let failed = RunResult {
             id: "install-1".into(),
             step: "install".into(),
             exit_code: Some(1),
             excerpt: vec!["error: failed to build 'foo-1-1':".into()],
             ..Default::default()
         };
-        let hooks = RunReport {
+        let hooks = RunResult {
             id: "apply-2".into(),
             step: "apply".into(),
             ok: true,
@@ -2483,11 +2206,11 @@ mod tests {
         record_run(&mut cards, hooks.clone());
         assert_eq!(cards, [hooks.clone(), failed.clone()]);
         // Another step that ended cleanly, or was cancelled, takes nothing away.
-        record_run(&mut cards, RunReport { id: "install-3".into(), ok: true, ..Default::default() });
-        record_run(&mut cards, RunReport { id: "remove-4".into(), cancelled: true, ..Default::default() });
+        record_run(&mut cards, RunResult { id: "install-3".into(), ok: true, ..Default::default() });
+        record_run(&mut cards, RunResult { id: "remove-4".into(), cancelled: true, ..Default::default() });
         assert_eq!(cards, [hooks.clone(), failed.clone()]);
         // A step reported again replaces its own card only.
-        let again = RunReport { headline: "again".into(), ..failed.clone() };
+        let again = RunResult { headline: "again".into(), ..failed.clone() };
         record_run(&mut cards, again.clone());
         assert_eq!(cards, [again.clone(), hooks.clone()]);
         // Each card goes on its own.

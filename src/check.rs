@@ -10,15 +10,32 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Transition {
+    #[default]
     Same,
     Changed,
     UnknownSource,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+impl Transition {
+    /// From where the installed package came to where the candidate comes from.
+    pub fn between(installed_repo: Option<&str>, candidate_repo: &str) -> Transition {
+        match installed_repo {
+            Some(repo) if repo == candidate_repo => Transition::Same,
+            Some(_) => Transition::Changed,
+            None => Transition::UnknownSource,
+        }
+    }
+}
+
+// The rows of state.json, which `serve` sends as they are: the window reads
+// them with these types too. A key that is missing takes its default, since
+// the file may have been written by an older core.
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Update {
     pub name: String,
     pub old_version: String,
@@ -34,13 +51,10 @@ pub struct Update {
     /// newer version in a lower-ranked repository for a package whose
     /// first repository's copy is not newer than the installed one (a
     /// later-repo row), a switch, or the origin group.
-    #[serde(default)]
     pub explicit_target: bool,
     /// A later-repo row's first repository and its copy's version (not
     /// newer than the installed package, or -Syu would upgrade it).
-    #[serde(default)]
     pub first_repo: Option<String>,
-    #[serde(default)]
     pub first_version: Option<String>,
     /// On a row that is pacman's own upgrade: a strictly newer build in a
     /// lower-ranked repository, noted and not taken. The row stays that
@@ -51,50 +65,44 @@ pub struct Update {
     /// offered it unticked). The window's detail view still offers this
     /// build, as a `repo/name` target. Left out of the JSON when None, so
     /// state.json reads as before in front ends that do not know it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub newer_repo: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub newer_version: Option<String>,
     /// What that newer build would replace, attributed as an explicit
     /// row's `replaces` are (annotate_explicit): chosen in the window, it
     /// is a `repo/name` target like one, and pacman removes these. Kept
     /// apart from `replaces`, which is what the row's own build does. Left
     /// out of the JSON when empty, like `newer_repo`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub newer_replaces: Vec<Replaced>,
     /// Installed packages this candidate replaces (its %REPLACES%, as
     /// libalpm attributes them): installing it removes them. The row is
     /// the replacer, named after it; `old_version` / `installed_repo`
     /// describe the first package it replaces unless the replacer is
     /// itself installed. Empty for an ordinary update.
-    #[serde(default)]
     pub replaces: Vec<Replaced>,
     /// pacman.conf holds this back, so -Syu skips it: shown so it is not
     /// forgotten, never ticked, counted or targeted. See `held_by`.
-    #[serde(default)]
     pub held: bool,
     /// Why it is held: "ignore" (IgnorePkg / IgnoreGroup, on the
     /// installed package or on the new build) or "usage" (no repository
     /// with `Usage = Upgrade` carries the newer build).
-    #[serde(default)]
     pub held_by: Option<String>,
     /// Replacements (by name) that remove this package. The row is shown
     /// for information and never applied as listed: unticking the
     /// replacement (--ignore) skips that replacement, and pacman then
     /// decides what happens to this package (it may upgrade it, hold it,
     /// or hand it to another replacer); the next check shows the result.
-    #[serde(default)]
     pub superseded_by: Vec<String>,
     /// Not installed before: a package the run adds because it replaces
     /// one that the same run installs again (an Arch split, foo-gtk
     /// replacing foo while depending on it). `old_version` is empty.
-    #[serde(default)]
     pub new_install: bool,
     /// Installed packages this replacer is credited with that the same
     /// run installs again (so they are not in `replaces`). Ignoring one
     /// of them makes libalpm skip this replacement too, so the window
     /// keeps them ticked while this row is.
-    #[serde(default)]
     pub reinstalls: Vec<String>,
     /// A switch: nothing newer anywhere, but no repository carries the
     /// installed build, while `candidate_repo` carries the same version
@@ -103,7 +111,6 @@ pub struct Update {
     /// `explicit_target`, with no `first_repo`: -Syu never touches the
     /// package, and the `repo/name` target makes pacman reinstall it
     /// from there. Unticked, it is simply not targeted: never --ignore.
-    #[serde(default)]
     pub switch_build: bool,
     /// Not empty only on the origin group's row (named ORIGIN_GROUP): the
     /// installed packages with no %INSTALLED_DB% whose very build a
@@ -112,7 +119,6 @@ pub struct Update {
     /// update (State::total, the notification, MinkaShell's pill), however
     /// many there are. Its `candidate_repo` lists their repositories and is
     /// no target itself: explicit_targets expands the row.
-    #[serde(default)]
     pub origin_group: Vec<OriginMember>,
 }
 
@@ -121,7 +127,8 @@ pub struct Update {
 pub const ORIGIN_GROUP: &str = "(no recorded repository)";
 
 /// One package of the origin group.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct OriginMember {
     pub name: String,
     pub version: String,
@@ -158,20 +165,31 @@ impl Update {
         }
     }
 
-    /// The newer build a row notes and does not take, in words, with what
-    /// it would replace: choosing it removes those.
-    pub fn newer_note(&self) -> Option<String> {
-        let note = format!("newer build in {}: {}", self.newer_repo.as_ref()?, self.newer_version.as_ref()?);
-        if self.newer_replaces.is_empty() {
-            return Some(note);
-        }
+    /// The newer build a row notes and does not take, in words.
+    pub fn newer_build(&self) -> Option<String> {
+        Some(format!("newer build in {}: {}", self.newer_repo.as_ref()?, self.newer_version.as_ref()?))
+    }
+
+    /// What that build would replace, each with its version, if anything:
+    /// choosing it removes those.
+    pub fn newer_replaced(&self) -> Option<String> {
         let replaced: Vec<String> = self.newer_replaces.iter().map(|r| format!("{} {}", r.name, r.version)).collect();
-        Some(format!("{note}, which replaces {}", replaced.join(", ")))
+        (!replaced.is_empty()).then(|| replaced.join(", "))
+    }
+
+    /// Both on one line, for the CLI.
+    pub fn newer_note(&self) -> Option<String> {
+        let build = self.newer_build()?;
+        Some(match self.newer_replaced() {
+            Some(replaced) => format!("{build}, which replaces {replaced}"),
+            None => build,
+        })
     }
 }
 
 /// One installed package that a pending update replaces.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Replaced {
     pub name: String,
     pub version: String,
@@ -179,6 +197,7 @@ pub struct Replaced {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct State {
     pub schema: u32,
     /// Unix seconds of the last successful check.
@@ -191,17 +210,16 @@ pub struct State {
     /// Installed packages nothing tracks: no repository has their build,
     /// and neither does the AUR, or paru never asks it (see
     /// untracked_candidates). An error to fix, not an update: never counted.
-    #[serde(default)]
     pub untracked: Vec<Untracked>,
     /// Set when the AUR could not be asked which candidates it has: then no
     /// package in no repository is flagged (the AUR's would be), and this
     /// says so.
-    #[serde(default)]
     pub aur_unreachable: Option<String>,
 }
 
 /// An installed package nothing tracks.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Untracked {
     pub name: String,
     pub version: String,
@@ -210,7 +228,6 @@ pub struct Untracked {
     pub required_by: Vec<String>,
     /// The installed packages that optionally depend on it
     /// (alpm::optional_for).
-    #[serde(default)]
     pub optional_for: Vec<String>,
     /// %INSTALLED_DB%, when one was recorded (that repository dropped it).
     pub installed_repo: Option<String>,
@@ -224,7 +241,6 @@ pub struct Untracked {
     pub repo_versions: Vec<String>,
     /// The AUR's version of that name, for "other_build": paru never asks
     /// the AUR about a name a repository has, so it tracks nothing.
-    #[serde(default)]
     pub aur_version: Option<String>,
     /// What to do about it, in one line.
     pub hint: String,
@@ -241,13 +257,6 @@ impl State {
     }
 }
 
-fn transition(installed_repo: &Option<String>, candidate_repo: &str) -> Transition {
-    match installed_repo {
-        Some(repo) if repo == candidate_repo => Transition::Same,
-        Some(_) => Transition::Changed,
-        None => Transition::UnknownSource,
-    }
-}
 
 /// One parsed `name old -> new` line (the shared output shape of
 /// `pacman -Qu` and `paru -Qua`).
@@ -793,7 +802,7 @@ fn merge_updates_with_cmp(inputs: &Inputs, cmp: &mut dyn FnMut(&str, &str) -> Or
 
         let installed_repo = installed.get(&name).and_then(|p| p.repo.clone());
         updates.push(Update {
-            transition: transition(&installed_repo, &candidate_repo),
+            transition: Transition::between(installed_repo.as_deref(), &candidate_repo),
             name,
             old_version: old,
             new_version,
@@ -847,7 +856,7 @@ fn merge_updates_with_cmp(inputs: &Inputs, cmp: &mut dyn FnMut(&str, &str) -> Or
             // later, by annotate_explicit.)
             let held = conf.ignored.contains(name);
             updates.push(Update {
-                transition: transition(&installed_repo, &best.repo),
+                transition: Transition::between(installed_repo.as_deref(), &best.repo),
                 name: name.clone(),
                 old_version: pkg.version.clone(),
                 new_version: best.version.clone(),
@@ -884,7 +893,7 @@ fn merge_updates_with_cmp(inputs: &Inputs, cmp: &mut dyn FnMut(&str, &str) -> Or
             .and_then(|p| p.repo.clone())
             .or_else(|| (!in_sync.contains(name.as_str())).then(|| "aur".to_string()));
         updates.push(Update {
-            transition: transition(&installed_repo, "aur"),
+            transition: Transition::between(installed_repo.as_deref(), "aur"),
             name,
             old_version: old,
             new_version: new,
@@ -915,7 +924,7 @@ fn merge_updates_with_cmp(inputs: &Inputs, cmp: &mut dyn FnMut(&str, &str) -> Or
         if let Some(row) = updates.iter_mut().find(|u| u.name == r.name) {
             row.new_version = r.version.clone();
             row.candidate_repo = r.repo.clone();
-            row.transition = transition(&row.installed_repo, &r.repo);
+            row.transition = Transition::between(row.installed_repo.as_deref(), &r.repo);
             row.explicit_target = false;
             row.first_repo = None;
             row.first_version = None;
@@ -936,7 +945,7 @@ fn merge_updates_with_cmp(inputs: &Inputs, cmp: &mut dyn FnMut(&str, &str) -> Or
             };
             let new_install = !installed.contains_key(&r.name) && r.replaced.is_empty();
             updates.push(Update {
-                transition: transition(&installed_repo, &r.repo),
+                transition: Transition::between(installed_repo.as_deref(), &r.repo),
                 name: r.name.clone(),
                 old_version,
                 new_version: r.version.clone(),
@@ -1296,7 +1305,7 @@ pub fn switch_rows(updates: &[Update], inputs: &Inputs, builds: &SyncBuilds) -> 
             let held = conf.ignored.contains(s.name);
             let installed_repo = s.pkg.repo.clone();
             Some(Update {
-                transition: transition(&installed_repo, target),
+                transition: Transition::between(installed_repo.as_deref(), target),
                 name: s.name.to_string(),
                 old_version: s.pkg.version.clone(),
                 new_version: s.pkg.version.clone(),

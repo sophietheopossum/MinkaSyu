@@ -5,7 +5,7 @@
 
 use crate::alpm;
 use crate::check;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -14,7 +14,8 @@ use std::process::Command;
 /// One search hit. `installed_version` comes from the local DB, so a
 /// hit in another repo at another version still reports what is
 /// actually installed.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchResult {
     pub name: String,
     pub repo: String,
@@ -23,7 +24,8 @@ pub struct SearchResult {
     pub installed_version: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SearchResponse {
     pub results: Vec<SearchResult>,
     /// True when the AUR or total cap cut results off; refine the query.
@@ -34,7 +36,8 @@ pub struct SearchResponse {
 /// AUR), for the repository picker. Options are in pacman.conf order
 /// with the AUR last; `target` is the argv form (`repo/name`, AUR
 /// included) that pins exactly this build.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RepoOption {
     pub repo: String,
     pub name: String,
@@ -50,7 +53,8 @@ pub struct RepoOption {
     pub is_newest: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct InstalledEntry {
     pub name: String,
     pub version: String,
@@ -65,7 +69,8 @@ pub struct InstalledEntry {
 
 /// What the local DB says of one package: what the detail view's install
 /// reason shows, and what marking it a dependency would leave behind.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LocalPackage {
     pub name: String,
     pub installed: bool,

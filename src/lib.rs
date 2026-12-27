@@ -45,7 +45,16 @@ mod compare;
 mod run;
 mod sources;
 
-use check::{load_state, maybe_notify, run_check, State};
+// The answers `serve` gives and the files it saves: the window
+// (minka-syu-gui) reads them as the types they were written from.
+pub use alpm::SharedProvide;
+pub use appstream::AppstreamInfo;
+pub use catalog::{InstalledEntry, LocalPackage, RepoOption, SearchResponse, SearchResult};
+pub use check::{OriginMember, Replaced, State, Transition, Untracked, Update};
+pub use run::RunResult;
+pub use sources::{SourceRow, Sources};
+
+use check::{load_state, maybe_notify, run_check};
 use std::io::{BufRead, Write};
 use std::process::Command;
 

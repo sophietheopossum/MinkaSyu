@@ -13,6 +13,9 @@ path = "src/lib.rs"
 doctest = false
 
 [dependencies]
+# The core, for the types of its answers and saved files (src/model.rs). The window still talks to
+# it as a process of its own (src/core.rs).
+minka-syu = { path = ".." }
 # MinkaDE's log line (minka-note/, at the top of the checkout): one write(2) each.
 minka-note = { path = "../../minka-note" }
 # Where the cache directory is, for screenshots (src/app.rs), and the state directory a picture

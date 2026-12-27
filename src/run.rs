@@ -82,11 +82,13 @@ fn signal_name(signal: i32) -> &'static str {
     }
 }
 
-/// Whether a result asks to be looked at: a failure, or error lines in
-/// any outcome (a failed pacman hook does not fail the transaction). A
-/// cancel the user made does not.
-pub fn needs_attention(r: &RunResult) -> bool {
-    (!r.ok && !r.cancelled) || !r.excerpt.is_empty()
+impl RunResult {
+    /// Whether a result asks to be looked at: a failure, or error lines in
+    /// any outcome (a failed pacman hook does not fail the transaction). A
+    /// cancel the user made does not.
+    pub fn needs_attention(&self) -> bool {
+        (!self.ok && !self.cancelled) || !self.excerpt.is_empty()
+    }
 }
 
 /// A question on the last line, answered no or left at a default of no:
@@ -657,7 +659,7 @@ fn run_step(args: &[&str], console: Console) -> Result<i32, String> {
 /// finished with error lines.
 fn held_report(r: &RunResult) -> Option<String> {
     let colour = if r.ok { "\x1b[1;33m" } else { "\x1b[1;31m" };
-    needs_attention(r).then(|| format!("\n{colour}==> minka-syu: {}\x1b[0m", report_text(r)))
+    r.needs_attention().then(|| format!("\n{colour}==> minka-syu: {}\x1b[0m", report_text(r)))
 }
 
 /// A step's id: its result file's stem.
@@ -1049,7 +1051,7 @@ mod tests {
         );
         assert!(!r.ok);
         assert!(r.cancelled, "{r:?}");
-        assert!(!needs_attention(&r));
+        assert!(!r.needs_attention());
         assert_eq!(r.headline, "Install cancelled at sh's question");
         // A default of no, left at Enter, is a no as well; a yes is not.
         assert!(declined(":: Remove these packages? [y/N] "));
@@ -1058,7 +1060,7 @@ mod tests {
         // Errors before the question still ask to be looked at.
         let mut with_errors = r.clone();
         with_errors.excerpt = vec!["error: failed to build 'foo-1-1':".into()];
-        assert!(needs_attention(&with_errors));
+        assert!(with_errors.needs_attention());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1240,7 +1242,7 @@ mod tests {
         let mut terminal = Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap();
         let r = await_result(&mut terminal, &result, "install", &["paru".into()], &waiting);
         assert!(r.cancelled, "{r:?}");
-        assert!(!needs_attention(&r));
+        assert!(!r.needs_attention());
         assert_eq!(r.log, result.with_extension("log").display().to_string());
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1310,7 +1312,7 @@ mod tests {
         );
         assert!(r.ok, "{r:?}");
         assert!(r.excerpt.is_empty(), "{:?}", r.excerpt);
-        assert!(!needs_attention(&r));
+        assert!(!r.needs_attention());
         assert_eq!(r.headline, "Upgrade finished");
         // What still matters after a clean exit: a dkms build that failed.
         let r = run_recorded(
@@ -1352,7 +1354,7 @@ mod tests {
         );
         assert!(r.cancelled, "{r:?}");
         assert!(r.excerpt.is_empty(), "{:?}", r.excerpt);
-        assert!(!needs_attention(&r));
+        assert!(!r.needs_attention());
         assert!(held_report(&r).is_none());
         assert_eq!(r.headline, "Upgrade cancelled with Ctrl+C");
         // makepkg's message alone is enough (no echo of ^C).

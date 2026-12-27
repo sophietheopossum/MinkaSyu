@@ -62,7 +62,7 @@ pub struct App {
     /// How upgrades, installs and removals ended, when that is worth a
     /// card (it failed, or its output had error lines that matter): one
     /// card per step, newest first, each there until dismissed.
-    pub run_reports: Signal<Vec<RunReport>>,
+    pub run_reports: Signal<Vec<RunResult>>,
     pub sel: Signal<UpdateSelection>,
     /// The origin group's names are shown.
     pub origin_open: Signal<bool>,
@@ -87,7 +87,7 @@ pub struct App {
 
     pub detail: Signal<Option<Detail>>,
     pub detail_target: Signal<String>,
-    pub appstream: Signal<Loaded<Option<Appstream>>>,
+    pub appstream: Signal<Loaded<Option<AppstreamInfo>>>,
     pub repos: Signal<Loaded<Vec<RepoOption>>>,
     /// The local DB's word on the detail view's package: its install reason.
     pub local: Signal<Loaded<Option<LocalPackage>>>,
@@ -214,7 +214,7 @@ impl App {
                 } else if event == "run" {
                     // Two steps can run at once: each report files only
                     // its own step's card.
-                    let report: RunReport = parse(payload);
+                    let report: RunResult = parse(payload);
                     let packages = command_packages(&report.command);
                     if report.step == "reason" {
                         self.reason_done();
@@ -286,7 +286,7 @@ impl App {
     /// For `--shot … --run <result.json>`: draws the card of a step's result
     /// file (the core's $XDG_STATE_HOME/minka-syu/runs/*.json).
     pub fn load_run(self, file: &std::path::Path) {
-        let report: Option<RunReport> = std::fs::read_to_string(file)
+        let report: Option<RunResult> = std::fs::read_to_string(file)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok());
         if let Some(report) = report {
@@ -577,7 +577,7 @@ impl App {
             if self.appstream.with_untracked(|a| a.name != n) {
                 return;
             }
-            let data: Option<Appstream> = reply.ok().and_then(|v| serde_json::from_value(v).ok());
+            let data: Option<AppstreamInfo> = reply.ok().and_then(|v| serde_json::from_value(v).ok());
             let shot = data.as_ref().and_then(|a| a.screenshots.first().cloned());
             self.appstream.set(Loaded {
                 name: n.clone(),
@@ -700,7 +700,7 @@ impl App {
                 self.reason_busy.set(None);
                 // A card, not the error bar: the detail view over it shows
                 // the same report (reason_section), and so does the list.
-                let report = RunReport {
+                let report = RunResult {
                     step: "reason".into(),
                     headline: format!("Install reason change did not start: {e}"),
                     command: ["sudo", "pacman", "-D", flag, "--", &name].iter().map(|a| a.to_string()).collect(),

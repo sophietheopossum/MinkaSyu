@@ -11,11 +11,12 @@
 //! installed apps with metainfo. Libraries and most AUR packages
 //! simply have none, and the UI falls back to pacman data.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::process::Command;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppstreamInfo {
     pub id: String,
     pub name: String,

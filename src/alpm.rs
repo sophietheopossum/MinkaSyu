@@ -3,7 +3,7 @@
 //! `pacman -Sl` output for what the sync DBs offer, in pacman.conf order.
 
 use crate::check::{DepSpec, dep_matches, parse_depstring};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -279,7 +279,8 @@ pub fn needed_by(
 
 /// A name an installed package offers (its own, or a provide) that other
 /// installed packages offer too, as shared_provides finds it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SharedProvide {
     /// The name; a soname with its version (`libfoo.so=1-64`).
     pub name: String,

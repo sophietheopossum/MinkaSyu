@@ -3,7 +3,8 @@
 //! the Sources tab is new (MinkaPKG through minkarepo).
 
 use crate::app::{App, Detail, Tab, icon_path, open_url};
-use crate::model::*;
+// By name as well: the toolkit's prelude has another Transition.
+use crate::model::{Transition, *};
 use crate::theme::*;
 use anti_webui::prelude::*;
 use std::rc::Rc;
@@ -382,7 +383,7 @@ const RUN_OUTPUT_MAX_H: f32 = 220.0_f32;
 /// The same for the cards under the newest one: about six lines.
 const RUN_OUTPUT_OLDER_MAX_H: f32 = 96.0_f32;
 
-fn run_report_card(app: App, r: RunReport, output_max_h: f32) -> Div {
+fn run_report_card(app: App, r: RunResult, output_max_h: f32) -> Div {
     // Amber for a failure and for a step that finished but printed errors, as every error is
     // amber (her pick, 7/12/2026); the headline says which.
     let (tone, outline) = (WARN_AMBER, WARN_AMBER);
@@ -445,7 +446,7 @@ fn run_report_card(app: App, r: RunReport, output_max_h: f32) -> Div {
                     .py(6.0_f32)
                     .pl(8.0_f32)
                     .pr(14.0_f32)
-                    .child(mono_text(r.output_text(), FONT_SIZE - 2.0_f32, TEXT)),
+                    .child(mono_text(output_text(&r), FONT_SIZE - 2.0_f32, TEXT)),
             ),
     );
     if !r.log.is_empty() {
@@ -519,10 +520,11 @@ fn locked_of(app: App, name: &str) -> Option<String> {
 
 fn update_row(app: App, u: Update) -> Div {
     let held = u.held;
-    let sup = superseded(&u);
+    // A package a replacement removes: its row is for information only.
+    let sup = !u.superseded_by.is_empty();
     let inactive = held || sup;
     let replacement = !u.replaces.is_empty();
-    let repo_changed = u.transition == "changed";
+    let repo_changed = u.transition == Transition::Changed;
 
     let name: Rc<str> = Rc::from(u.name.as_str());
     let selected = {
@@ -560,7 +562,7 @@ fn update_row(app: App, u: Update) -> Div {
             )
             .whitespace_nowrap(),
         );
-    } else if u.transition == "unknown_source" {
+    } else if u.transition == Transition::UnknownSource {
         details = details.child(
             mono_text(
                 format!("unknown source → {}", u.candidate_repo),
@@ -579,7 +581,7 @@ fn update_row(app: App, u: Update) -> Div {
         // Where a later-repo row says what it is newer than: the version is
         // the same, the build is the other repository's.
         details = details.child(
-            mono_text(switch_note(&u), FONT_SIZE - 2.0_f32, PURPLE).whitespace_nowrap(),
+            mono_text(u.switch_note(), FONT_SIZE - 2.0_f32, PURPLE).whitespace_nowrap(),
         );
     } else if u.explicit_target {
         // Not for the first repository's own copy, chosen for a later-repo

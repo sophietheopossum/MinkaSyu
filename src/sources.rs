@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SourceRow {
     /// The package directory in MinkaPKG (what minkarepo takes).
     pub package: String,
@@ -42,7 +43,8 @@ pub struct SourceRow {
     pub error: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Sources {
     /// A minkarepo was found; false hides the tab.
     pub available: bool,
